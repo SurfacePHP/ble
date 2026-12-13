@@ -11,6 +11,7 @@ use Surface\Ble\Ble;
 
 - `Ble::available()`
 - `Ble::authorize()`
+- `Ble::requestEnable()` after authorization: returns true if Bluetooth is on, otherwise prompts the user and returns their decision.
 - `Ble::scan(int $seconds = 5)`
 - `Ble::connect(string $address)`
 - `Ble::state()`

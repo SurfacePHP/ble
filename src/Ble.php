@@ -19,6 +19,11 @@ final class Ble
         return Native::request('ble', 'authorize');
     }
 
+    public static function requestEnable(): NativeRequest
+    {
+        return Native::request('ble', 'requestEnable');
+    }
+
     public static function scan(int $seconds = 5): NativeRequest
     {
         if ($seconds < 1 || $seconds > 30) {

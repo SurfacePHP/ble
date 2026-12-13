@@ -1,6 +1,7 @@
 package dev.surfacephp.plugins.ble;
 
 import android.app.Activity;
+import android.content.Intent;
 import dev.surfacephp.app.SurfacePlugin;
 import java.util.function.Consumer;
 import org.json.JSONException;
@@ -42,8 +43,21 @@ public final class Ble implements SurfacePlugin {
             if (adapter == null) throw new IllegalStateException("Bluetooth unavailable");
             if ("authorize".equals(op)) {
                 if (permission != null) throw new IllegalStateException("Permission request pending");
+                if (a.checkSelfPermission(Manifest.permission.BLUETOOTH_SCAN) == PackageManager.PERMISSION_GRANTED
+                        && a.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED) {
+                    reply(done, true, null);
+                    return;
+                }
                 a.requestPermissions(new String[]{Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT}, CODE);
                 permission = done;
+            } else if ("requestEnable".equals(op)) {
+                if (enable != null) throw new IllegalStateException("Enable request pending");
+                if (adapter.isEnabled()) {
+                    reply(done, true, null);
+                    return;
+                }
+                a.startActivityForResult(new Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE), ENABLE);
+                enable = done;
             } else if ("scan".equals(op)) {
                 int seconds = p.getInt("seconds");
                 if (seconds < 1 || seconds > 30 || scan != null) throw new IllegalStateException("Invalid duration or busy");
@@ -77,11 +91,20 @@ public final class Ble implements SurfacePlugin {
         }
     }
     private static final int CODE = 0x5c32;
+    private static final int ENABLE = 0x5c33;
+    private Consumer<JSONObject> enable;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private Consumer<JSONObject> permission;
     private Discovery scan;
     private BluetoothGatt gatt;
     private String state = "disconnected";
+
+    @Override public void onActivityResult(int code, int result, Intent data) {
+        if (code != ENABLE || enable == null) return;
+        Consumer<JSONObject> done = enable;
+        enable = null;
+        reply(done, result == Activity.RESULT_OK, null);
+    }
 
     @Override public void onRequestPermissionsResult(int code, String[] permissions, int[] grants) {
         if (code != CODE || permission == null) return;
