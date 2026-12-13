@@ -1,13 +1,43 @@
-# surfacephp/ble
+<p align="center">
+  <a href="https://github.com/SurfacePHP/surface"><img src="docs/banner.svg" alt="SurfacePHP Bluetooth LE" width="100%"></a>
+</p>
 
-Foreground Bluetooth LE discovery and GATT characteristic I/O. Call authorize before scan or connect. scan returns unique addresses, names and RSSI. connect initiates one connection; poll state for progress. Leaving the foreground releases resources.
+<p align="center"><strong>Find nearby Bluetooth devices and exchange bytes over GATT.</strong></p>
 
-Android 13+ · MIT. Install from a private Composer repository and rebuild the app.
-Each call returns a `Surface\NativeRequest`; handle errors and cancellation.
+<p align="center">
+  <a href="#installation">Installation</a> ·
+  <a href="#usage">Usage</a> ·
+  <a href="src/Ble.php">PHP API</a> ·
+  <a href="https://github.com/SurfacePHP/surface/blob/main/docs/plugins.md">Plugin guide</a> ·
+  <a href="LICENSE">MIT</a>
+</p>
+
+## Installation
+
+```sh
+composer require surfacephp/ble
+```
+
+Rebuild your Android app (API 33+).
+
+## Usage
+
+After `authorize()` succeeds and Bluetooth is on, scan for five seconds:
 
 ```php
 use Surface\Ble\Ble;
+
+Ble::scan(seconds: 5)->then(function (array $devices): void {
+    foreach ($devices as $device) {
+        echo $device['name'] ?? 'Unnamed device', PHP_EOL;
+    }
+});
 ```
+
+<details>
+<summary>API notes and limitations</summary>
+
+Foreground Bluetooth LE discovery and GATT characteristic I/O. Call authorize before scan or connect. scan returns unique addresses, names and RSSI. connect initiates one connection; poll state for progress. Leaving the foreground releases resources.
 
 - `Ble::available()`
 - `Ble::authorize()`
@@ -24,3 +54,5 @@ Use full UUIDs, connect with `wait: true`, then run one operation at a time.
 For example, `Ble::read('00001800-0000-1000-8000-00805f9b34fb', '00002a00-0000-1000-8000-00805f9b34fb')`
 reads the GAP name as bytes. Reconnect after a timeout; closing the link prevents
 late Android callbacks from completing a later request.
+
+</details>
