@@ -74,14 +74,28 @@ public final class Ble implements SurfacePlugin {
                     @Override public void onConnectionStateChange(BluetoothGatt client, int status, int next) {
                         ui.post(() -> {
                             if (client != gatt) return;
-                            if (status != BluetoothGatt.GATT_SUCCESS || next == BluetoothProfile.STATE_DISCONNECTED) close();
-                            else if (next == BluetoothProfile.STATE_CONNECTED) state = "connected";
+                            if (status != BluetoothGatt.GATT_SUCCESS || next == BluetoothProfile.STATE_DISCONNECTED) {
+                                completeConnection(status == 0 ? "Disconnected" : "GATT error " + status);
+                                close();
+                            } else if (next == BluetoothProfile.STATE_CONNECTED) {
+                                state = "connected";
+                                completeConnection(null);
+                            }
                         });
                     }
                 }, BluetoothDevice.TRANSPORT_LE);
                 if (gatt == null) throw new IllegalStateException("GATT unavailable");
                 state = "connecting";
-                reply(done, true, null);
+                if (p.optBoolean("wait", false)) {
+                    connecting = done;
+                    ui.postDelayed(() -> {
+                        if (connecting != done) return;
+                        completeConnection("Connection timed out");
+                        close();
+                    }, 15000);
+                } else {
+                    reply(done, true, null);
+                }
             } else if ("disconnect".equals(op)) {
                 close();
                 reply(done, true, null);
@@ -97,6 +111,7 @@ public final class Ble implements SurfacePlugin {
     private Consumer<JSONObject> permission;
     private Discovery scan;
     private BluetoothGatt gatt;
+    private Consumer<JSONObject> connecting;
     private String state = "disconnected";
 
     @Override public void onActivityResult(int code, int result, Intent data) {
@@ -112,8 +127,16 @@ public final class Ble implements SurfacePlugin {
         permission = null;
     }
 
+    private static String cleanName(String value) {
+        if (value == null) return null;
+        String name = value.replaceAll("[\\p{Cc}\\p{Cf}]", "").trim();
+        if (name.isEmpty() || name.matches("(?i)[0-9a-f]{2}([:-]?[0-9a-f]{2}){5}")) return null;
+        return name;
+    }
+
     private final class Discovery extends ScanCallback {
         final LinkedHashMap<String, JSONObject> devices = new LinkedHashMap<>();
+        final LinkedHashMap<String, BluetoothDevice> sources = new LinkedHashMap<>();
         final BluetoothLeScanner scanner;
         final Consumer<JSONObject> done;
 
@@ -123,11 +146,22 @@ public final class Ble implements SurfacePlugin {
         }
 
         @Override public void onScanResult(int type, ScanResult result) {
-            if (scan != this || devices.size() >= 100) return;
+            if (scan != this) return;
             try {
                 BluetoothDevice device = result.getDevice();
-                devices.put(device.getAddress(), new JSONObject().put("address", device.getAddress())
-                    .put("name", device.getName()).put("rssi", result.getRssi()));
+                String address = device.getAddress();
+                JSONObject entry = devices.get(address);
+                if (entry == null) {
+                    if (devices.size() >= 100) return;
+                    entry = new JSONObject().put("address", address);
+                    devices.put(address, entry);
+                    sources.put(address, device);
+                }
+                ScanRecord record = result.getScanRecord();
+                String advertised = record == null ? null : cleanName(record.getDeviceName());
+                // A later advertisement may omit the name from an earlier scan response.
+                if (advertised != null) entry.put("name", advertised);
+                entry.put("rssi", result.getRssi()).put("connectable", result.isConnectable());
             } catch (Exception e) {
                 finish(e.toString());
             }
@@ -138,12 +172,30 @@ public final class Ble implements SurfacePlugin {
         void finish(String error) {
             if (scan != this) return;
             scan = null;
-            try { scanner.stopScan(this); } catch (SecurityException e) { error = e.toString(); }
+            try {
+                scanner.stopScan(this);
+                if (error == null) {
+                    for (JSONObject entry : devices.values()) {
+                        BluetoothDevice device = sources.get(entry.getString("address"));
+                        String alias = cleanName(device.getAlias());
+                        String cached = cleanName(device.getName());
+                        if (alias != null && !alias.equals(cached)) entry.put("name", alias);
+                        else if (!entry.has("name")) entry.put("name", cached == null ? JSONObject.NULL : cached);
+                    }
+                }
+            } catch (Exception e) { error = e.toString(); }
             reply(done, new JSONArray(devices.values()), error);
         }
     }
 
+    private void completeConnection(String error) {
+        Consumer<JSONObject> done = connecting;
+        connecting = null;
+        if (done != null) reply(done, true, error);
+    }
+
     private void close() {
+        completeConnection("Connection cancelled");
         BluetoothGatt client = gatt;
         gatt = null;
         state = "disconnected";
