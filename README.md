@@ -5,6 +5,10 @@
 <p align="center"><strong>Find nearby Bluetooth devices and exchange bytes over GATT.</strong></p>
 
 <p align="center">
+  <a href="https://packagist.org/packages/surfacephp/ble"><img alt="Packagist downloads" src="https://img.shields.io/packagist/dt/surfacephp/ble?style=flat-square&amp;logo=packagist"></a>
+</p>
+
+<p align="center">
   <a href="#installation">Installation</a> ·
   <a href="#usage">Usage</a> ·
   <a href="src/Ble.php">PHP API</a> ·
