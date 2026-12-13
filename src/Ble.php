@@ -45,6 +45,35 @@ final class Ble
         return Native::request('ble', 'connectedName');
     }
 
+    private static function target(string $service, string $characteristic): array
+    {
+        foreach ([$service, $characteristic] as $uuid) {
+            if (!preg_match('/\A[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\z/i', $uuid)) {
+                throw new \InvalidArgumentException('Expected a full Bluetooth UUID.');
+            }
+        }
+        return compact('service', 'characteristic');
+    }
+
+    public static function read(string $service, string $characteristic): NativeRequest
+    {
+        return Native::request('ble', 'read', self::target($service, $characteristic));
+    }
+
+    /** @param list<int> $bytes */
+    public static function write(string $service, string $characteristic, array $bytes): NativeRequest
+    {
+        if (!array_is_list($bytes) || count($bytes) > 512) {
+            throw new \InvalidArgumentException('Expected at most 512 bytes.');
+        }
+        foreach ($bytes as $byte) {
+            if (!is_int($byte) || $byte < 0 || $byte > 255) {
+                throw new \InvalidArgumentException('Expected unsigned bytes.');
+            }
+        }
+        return Native::request('ble', 'write', self::target($service, $characteristic) + compact('bytes'));
+    }
+
     public static function state(): NativeRequest
     {
         return Native::request('ble', 'state');

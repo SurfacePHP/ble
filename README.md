@@ -1,6 +1,6 @@
 # surfacephp/ble
 
-Foreground Bluetooth LE discovery and GATT connection state. Call authorize before scan or connect. scan returns unique addresses, names and RSSI. connect initiates one connection; poll state for progress. Leaving the foreground releases resources. No characteristic I/O.
+Foreground Bluetooth LE discovery and GATT characteristic I/O. Call authorize before scan or connect. scan returns unique addresses, names and RSSI. connect initiates one connection; poll state for progress. Leaving the foreground releases resources.
 
 Android 13+ · MIT. Install from a private Composer repository and rebuild the app.
 Each call returns a `Surface\NativeRequest`; handle errors and cancellation.
@@ -17,3 +17,10 @@ use Surface\Ble\Ble;
 - `Ble::connectedName()` reads the standard GAP Device Name on the selected connection. Returns null if absent, unreadable or timed out after five seconds. Optional `companyId` and `service` in scan results identify advertising data, not necessarily the device model.
 - `Ble::state()`
 - `Ble::disconnect()`
+- `Ble::read(string $service, string $characteristic)` resolves to a list of unsigned bytes.
+- `Ble::write(string $service, string $characteristic, array $bytes)` takes up to 512 unsigned bytes and resolves to true on GATT acknowledgement. Requires a characteristic supporting write with response. Device and MTU limits may be smaller.
+
+Use full UUIDs, connect with `wait: true`, then run one operation at a time.
+For example, `Ble::read('00001800-0000-1000-8000-00805f9b34fb', '00002a00-0000-1000-8000-00805f9b34fb')`
+reads the GAP name as bytes. Reconnect after a timeout; closing the link prevents
+late Android callbacks from completing a later request.

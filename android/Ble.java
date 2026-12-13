@@ -91,25 +91,32 @@ public final class Ble implements SurfacePlugin {
                     @Override public void onServicesDiscovered(BluetoothGatt client, int status) {
                         ui.post(() -> {
                             if (client != gatt || reading == null) return;
-                            try {
-                                BluetoothGattService gap = client.getService(GAP);
-                                BluetoothGattCharacteristic field = gap == null ? null : gap.getCharacteristic(DEVICE_NAME);
-                                if (status != BluetoothGatt.GATT_SUCCESS || field == null
-                                        || (field.getProperties() & BluetoothGattCharacteristic.PROPERTY_READ) == 0
-                                        || !client.readCharacteristic(field)) finishName(null);
-                            } catch (SecurityException denied) {
-                                finishName(null);
-                            }
+                            if (status != BluetoothGatt.GATT_SUCCESS) finishIo(null, "Discovery failed: " + status);
+                            else startIo();
                         });
                     }
 
                     @Override public void onCharacteristicRead(BluetoothGatt client, BluetoothGattCharacteristic field,
                                                                 byte[] value, int status) {
-                        if (!DEVICE_NAME.equals(field.getUuid())) return;
-                        String name = status == BluetoothGatt.GATT_SUCCESS && value != null
-                            ? cleanName(new String(value, StandardCharsets.UTF_8)) : null;
                         ui.post(() -> {
-                            if (client == gatt) finishName(name);
+                            if (client != gatt || field != active || writing != null) return;
+                            if (status != BluetoothGatt.GATT_SUCCESS || value == null) {
+                                finishIo(null, "GATT read failed: " + status);
+                            } else if (nameOnly) {
+                                finishIo(cleanName(new String(value, StandardCharsets.UTF_8)), null);
+                            } else {
+                                JSONArray bytes = new JSONArray();
+                                for (byte b : value) bytes.put(b & 255);
+                                finishIo(bytes, null);
+                            }
+                        });
+                    }
+
+                    @Override public void onCharacteristicWrite(BluetoothGatt client, BluetoothGattCharacteristic field,
+                                                                int status) {
+                        ui.post(() -> {
+                            if (client == gatt && field == active && writing != null)
+                                finishIo(true, status == BluetoothGatt.GATT_SUCCESS ? null : "GATT write failed: " + status);
                         });
                     }
                 }, BluetoothDevice.TRANSPORT_LE);
@@ -125,17 +132,37 @@ public final class Ble implements SurfacePlugin {
                 } else {
                     reply(done, true, null);
                 }
-            } else if ("connectedName".equals(op)) {
+            } else if ("connectedName".equals(op) || "read".equals(op) || "write".equals(op)) {
                 if (!"connected".equals(state)) throw new IllegalStateException("Disconnected");
-                if (reading != null) throw new IllegalStateException("Name read pending");
-                if (!gatt.discoverServices()) {
-                    reply(done, null, null);
+                if (reading != null) throw new IllegalStateException("GATT operation pending");
+                nameOnly = "connectedName".equals(op);
+                service = nameOnly ? GAP : uuid(p.get("service"));
+                characteristic = nameOnly ? DEVICE_NAME : uuid(p.get("characteristic"));
+                writing = null;
+                if ("write".equals(op)) {
+                    JSONArray bytes = p.getJSONArray("bytes");
+                    if (bytes.length() > 512) throw new IllegalArgumentException("GATT payload exceeds 512 bytes");
+                    byte[] data = new byte[bytes.length()];
+                    for (int i = 0; i < data.length; i++) {
+                        Object b = bytes.get(i);
+                        if (!(b instanceof Integer) || (int)b < 0 || (int)b > 255)
+                            throw new IllegalArgumentException("Expected unsigned bytes");
+                        data[i] = (byte)(int)b;
+                    }
+                    writing = data;
+                }
+                boolean cached = !gatt.getServices().isEmpty();
+                if (!cached && !gatt.discoverServices()) {
+                    reply(done, null, nameOnly ? null : "Cannot discover services");
                     return;
                 }
                 reading = done;
+                if (cached) startIo();
                 ui.postDelayed(() -> {
-                    if (reading == done) finishName(null);
-                }, 5000);
+                    if (reading != done) return;
+                    finishIo(null, "GATT operation timed out");
+                    close();
+                }, nameOnly ? 5000 : 15000);
             } else if ("disconnect".equals(op)) {
                 close();
                 reply(done, true, null);
@@ -237,10 +264,43 @@ public final class Ble implements SurfacePlugin {
         }
     }
 
-    private void finishName(String name) {
+    private UUID service, characteristic;
+    private BluetoothGattCharacteristic active;
+    private byte[] writing;
+    private boolean nameOnly;
+
+    private static UUID uuid(Object value) {
+        if (!(value instanceof String)) throw new IllegalArgumentException("Expected UUID");
+        UUID id = UUID.fromString((String)value);
+        if (!id.toString().equalsIgnoreCase((String)value)) throw new IllegalArgumentException("Expected full UUID");
+        return id;
+    }
+
+    private void startIo() {
+        try {
+            BluetoothGattService target = gatt.getService(service);
+            active = target == null ? null : target.getCharacteristic(characteristic);
+            if (active == null) {
+                finishIo(null, "GATT characteristic not found");
+            } else if (writing == null) {
+                if ((active.getProperties() & BluetoothGattCharacteristic.PROPERTY_READ) == 0
+                        || !gatt.readCharacteristic(active)) finishIo(null, "Cannot read characteristic");
+            } else if ((active.getProperties() & BluetoothGattCharacteristic.PROPERTY_WRITE) == 0
+                    || gatt.writeCharacteristic(active, writing, BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT)
+                        != BluetoothStatusCodes.SUCCESS) {
+                finishIo(null, "Cannot write characteristic with response");
+            }
+        } catch (RuntimeException error) {
+            finishIo(null, error.toString());
+        }
+    }
+
+    private void finishIo(Object result, String error) {
         Consumer<JSONObject> done = reading;
         reading = null;
-        if (done != null) reply(done, name, null);
+        active = null;
+        writing = null;
+        if (done != null) reply(done, result, nameOnly ? null : error);
     }
 
     private void completeConnection(String error) {
@@ -252,8 +312,8 @@ public final class Ble implements SurfacePlugin {
     private void close() {
         completeConnection("Connection cancelled");
         if (reading != null) {
-            reply(reading, null, "Disconnected");
-            reading = null;
+            nameOnly = false;
+            finishIo(null, "Disconnected");
         }
         BluetoothGatt client = gatt;
         gatt = null;
