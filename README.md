@@ -14,5 +14,6 @@ use Surface\Ble\Ble;
 - `Ble::requestEnable()` after authorization: returns true if Bluetooth is on, otherwise prompts the user and returns their decision.
 - `Ble::scan(int $seconds = 5)` returns `address`, `rssi`, `connectable` and nullable `name` (Android alias, advertised local name or cached name). Some devices do not broadcast names.
 - `Ble::connect(string $address, bool $wait = false)` with `wait: true` resolves on GATT connection and fails on cancellation, connection error or 15-second timeout.
+- `Ble::connectedName()` reads the standard GAP Device Name on the selected connection. Returns null if absent, unreadable or timed out after five seconds. Optional `companyId` and `service` in scan results identify advertising data, not necessarily the device model.
 - `Ble::state()`
 - `Ble::disconnect()`

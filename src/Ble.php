@@ -40,6 +40,11 @@ final class Ble
         return Native::request('ble', 'connect', compact('address', 'wait'));
     }
 
+    public static function connectedName(): NativeRequest
+    {
+        return Native::request('ble', 'connectedName');
+    }
+
     public static function state(): NativeRequest
     {
         return Native::request('ble', 'state');

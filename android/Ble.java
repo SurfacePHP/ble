@@ -14,6 +14,8 @@ import android.content.pm.PackageManager;
 import android.Manifest;
 import java.util.LinkedHashMap;
 import java.util.Locale;
+import java.util.UUID;
+import java.nio.charset.StandardCharsets;
 import org.json.JSONArray;
 
 public final class Ble implements SurfacePlugin {
@@ -64,7 +66,9 @@ public final class Ble implements SurfacePlugin {
                 BluetoothLeScanner scanner = adapter.getBluetoothLeScanner();
                 if (scanner == null) throw new IllegalStateException("Bluetooth disabled");
                 Discovery current = new Discovery(scanner, done);
-                scanner.startScan(current);
+                ScanSettings settings = new ScanSettings.Builder()
+                    .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build();
+                scanner.startScan(null, settings, current);
                 scan = current;
                 ui.postDelayed(() -> current.finish(null), seconds * 1000L);
             } else if ("connect".equals(op)) {
@@ -83,6 +87,31 @@ public final class Ble implements SurfacePlugin {
                             }
                         });
                     }
+
+                    @Override public void onServicesDiscovered(BluetoothGatt client, int status) {
+                        ui.post(() -> {
+                            if (client != gatt || reading == null) return;
+                            try {
+                                BluetoothGattService gap = client.getService(GAP);
+                                BluetoothGattCharacteristic field = gap == null ? null : gap.getCharacteristic(DEVICE_NAME);
+                                if (status != BluetoothGatt.GATT_SUCCESS || field == null
+                                        || (field.getProperties() & BluetoothGattCharacteristic.PROPERTY_READ) == 0
+                                        || !client.readCharacteristic(field)) finishName(null);
+                            } catch (SecurityException denied) {
+                                finishName(null);
+                            }
+                        });
+                    }
+
+                    @Override public void onCharacteristicRead(BluetoothGatt client, BluetoothGattCharacteristic field,
+                                                                byte[] value, int status) {
+                        if (!DEVICE_NAME.equals(field.getUuid())) return;
+                        String name = status == BluetoothGatt.GATT_SUCCESS && value != null
+                            ? cleanName(new String(value, StandardCharsets.UTF_8)) : null;
+                        ui.post(() -> {
+                            if (client == gatt) finishName(name);
+                        });
+                    }
                 }, BluetoothDevice.TRANSPORT_LE);
                 if (gatt == null) throw new IllegalStateException("GATT unavailable");
                 state = "connecting";
@@ -96,6 +125,17 @@ public final class Ble implements SurfacePlugin {
                 } else {
                     reply(done, true, null);
                 }
+            } else if ("connectedName".equals(op)) {
+                if (!"connected".equals(state)) throw new IllegalStateException("Disconnected");
+                if (reading != null) throw new IllegalStateException("Name read pending");
+                if (!gatt.discoverServices()) {
+                    reply(done, null, null);
+                    return;
+                }
+                reading = done;
+                ui.postDelayed(() -> {
+                    if (reading == done) finishName(null);
+                }, 5000);
             } else if ("disconnect".equals(op)) {
                 close();
                 reply(done, true, null);
@@ -112,6 +152,9 @@ public final class Ble implements SurfacePlugin {
     private Discovery scan;
     private BluetoothGatt gatt;
     private Consumer<JSONObject> connecting;
+    private Consumer<JSONObject> reading;
+    private static final UUID GAP = UUID.fromString("00001800-0000-1000-8000-00805f9b34fb");
+    private static final UUID DEVICE_NAME = UUID.fromString("00002a00-0000-1000-8000-00805f9b34fb");
     private String state = "disconnected";
 
     @Override public void onActivityResult(int code, int result, Intent data) {
@@ -161,6 +204,12 @@ public final class Ble implements SurfacePlugin {
                 String advertised = record == null ? null : cleanName(record.getDeviceName());
                 // A later advertisement may omit the name from an earlier scan response.
                 if (advertised != null) entry.put("name", advertised);
+                if (record != null) {
+                    android.util.SparseArray<byte[]> data = record.getManufacturerSpecificData();
+                    if (data != null && data.size() > 0) entry.put("companyId", data.keyAt(0));
+                    if (record.getServiceUuids() != null && !record.getServiceUuids().isEmpty())
+                        entry.put("service", record.getServiceUuids().get(0).toString());
+                }
                 entry.put("rssi", result.getRssi()).put("connectable", result.isConnectable());
             } catch (Exception e) {
                 finish(e.toString());
@@ -188,6 +237,12 @@ public final class Ble implements SurfacePlugin {
         }
     }
 
+    private void finishName(String name) {
+        Consumer<JSONObject> done = reading;
+        reading = null;
+        if (done != null) reply(done, name, null);
+    }
+
     private void completeConnection(String error) {
         Consumer<JSONObject> done = connecting;
         connecting = null;
@@ -196,6 +251,10 @@ public final class Ble implements SurfacePlugin {
 
     private void close() {
         completeConnection("Connection cancelled");
+        if (reading != null) {
+            reply(reading, null, "Disconnected");
+            reading = null;
+        }
         BluetoothGatt client = gatt;
         gatt = null;
         state = "disconnected";
