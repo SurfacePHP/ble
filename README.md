@@ -25,6 +25,10 @@ composer require surfacephp/ble
 
 Rebuild your Android app (API 33+).
 
+The iOS development backend uses CoreBluetooth. Pass the peripheral UUID
+from `scan()` into `connect()`. `connectedName()` uses the cached name;
+writes require acknowledgement. Enable Bluetooth in Settings.
+
 ## Usage
 
 After `authorize()` succeeds and Bluetooth is on, scan for five seconds:
