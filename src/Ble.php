@@ -34,7 +34,9 @@ final class Ble
 
     public static function connect(string $address, bool $wait = false): NativeRequest
     {
-        if (!preg_match('/\A(?:[0-9a-f]{2}:){5}[0-9a-f]{2}\z/i', $address)) {
+        // CoreBluetooth supplies an app-scoped peripheral UUID instead of a MAC.
+        if (!preg_match('/\A(?:[0-9a-f]{2}:){5}[0-9a-f]{2}\z/i', $address)
+            && !preg_match('/\A[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\z/i', $address)) {
             throw new \InvalidArgumentException('Invalid connect arguments.');
         }
         return Native::request('ble', 'connect', compact('address', 'wait'));
