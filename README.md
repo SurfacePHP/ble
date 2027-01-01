@@ -19,6 +19,8 @@
 
 ## Installation
 
+With the offline SDK, run `surface plugin add ble` in the project. With Composer:
+
 ```sh
 composer require surfacephp/ble
 ```
@@ -28,6 +30,11 @@ Rebuild your Android app (API 33+).
 The iOS development backend uses CoreBluetooth. Pass the peripheral UUID
 from `scan()` into `connect()`. `connectedName()` uses the cached name;
 writes require acknowledgement. Enable Bluetooth in Settings.
+Set `SURFACE_APPLE_NSBluetoothAlwaysUsageDescription` to explain the reason
+for access. `authorize()` has a 60-second deadline. `requestEnable()` opens
+no dialog on iOS and rejects if Bluetooth is off. A connection attempt expires
+after 15 seconds, including when `wait: false` returned early. Use `state()`
+to confirm connection. Reconnect after a transfer timeout or backgrounding.
 
 ## Usage
 
@@ -65,6 +72,18 @@ reads the GAP name as bytes. Reconnect after a timeout; closing the link prevent
 late Android callbacks from completing a later request.
 
 </details>
+
+## Migration to 1.0.0
+
+Rebuild the app or preview client. Permission and enable prompts on Android
+now reject after 120 seconds. Handle denial (`false`) separately from an
+unavailable adapter or interrupted scan (`NativePluginException`). Start a new
+scan when the app returns to the foreground. The SDK's `tests/android-ble.php`
+uses a virtual peripheral to check discovery, name lookup, binary I/O and
+disconnect. Real radios and device-specific MTU limits need a hardware test.
+For iOS, `tests/apple-callbacks.php --package ble` checks delayed connections,
+repeated discovery callbacks, read and write errors and session cleanup
+using a simulated peripheral.
 
 ## Sponsors
 
